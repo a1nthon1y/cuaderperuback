@@ -2,20 +2,6 @@ const pool = require("../config/db");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
-const register = async (req, res) => {
-  const { nombre, correo, password, rol } = req.body;
-  try {
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const result = await pool.query(
-      "INSERT INTO usuarios (nombre, correo, password, rol, activo) VALUES ($1, $2, $3, $4, $5) RETURNING id, nombre, correo, rol, activo",
-      [nombre, correo, hashedPassword, rol, true] // Se registra como activo por defecto
-    );
-    res.status(201).json(result.rows[0]);
-  } catch (error) {
-    res.status(500).json({ error: "Error en el registro" });
-  }
-};
-
 
 const login = async (req, res) => {
   const { correo, password } = req.body;
@@ -44,4 +30,4 @@ const login = async (req, res) => {
 };
 
 
-module.exports = { register, login };
+module.exports = { login };

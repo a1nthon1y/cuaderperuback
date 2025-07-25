@@ -20,6 +20,8 @@ app.use('/api/producciones', require('./routes/produccionesRoutes'));
 app.use('/api/proveedores', require('./routes/proveedoresRoutes'));
 app.use('/api/usuarios', require('./routes/usuariosRoutes'));
 app.use('/api/reportes', require('./routes/reportesRoutes'));
+app.use('/api/clientes', require('./routes/clientesRoutes'));
+
 
 // Server listen
 const PORT = process.env.PORT || 4000;

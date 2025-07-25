@@ -44,15 +44,80 @@ const updateProveedor = async (req, res) => {
 
 // Eliminar un proveedor
 const deleteProveedor = async (req, res) => {
+  const { id } = req.params;
+
   try {
-    const { id } = req.params;
-    const result = await pool.query("DELETE FROM proveedores WHERE id = $1 RETURNING *", [id]);
+    // 1. Verificar si el proveedor existe
+    const proveedor = await pool.query("SELECT * FROM proveedores WHERE id = $1", [id]);
+
+    if (proveedor.rows.length === 0) {
+      return res.status(404).json({ error: "Proveedor no encontrado" });
+    }
+
+    const estadoProveedor = proveedor.rows[0].estado;
+
+    if (estadoProveedor) {
+      return res.status(400).json({ error: "El proveedor debe estar desactivado para poder eliminarlo." });
+    }
+
+    // 2. Verificar si tiene compras asociadas
+    const compras = await pool.query(
+      "SELECT id FROM compras WHERE proveedor_id = $1",
+      [id]
+    );
+
+    if (compras.rows.length > 0) {
+      return res.status(400).json({
+        error: "No se puede eliminar el proveedor porque tiene compras asociadas"
+      });
+    }
+
+    // 3. Eliminar proveedor
+    await pool.query("DELETE FROM proveedores WHERE id = $1", [id]);
+
+    res.json({ message: "Proveedor eliminado correctamente" });
+
+  } catch (error) {
+    console.error("Error al eliminar proveedor:", error);
+    res.status(500).json({ error: "Error interno del servidor" });
+  }
+};
+
+// Activar o desactivar proveedor
+const toggleProveedorStatus = async (req, res) => {
+  const { id } = req.params;
+  const { estado } = req.body; // true o false
+
+  try {
+    // Verificar que el proveedor exista
+    const result = await pool.query(
+      "SELECT * FROM proveedores WHERE id = $1",
+      [id]
+    );
+
     if (result.rows.length === 0) {
       return res.status(404).json({ error: "Proveedor no encontrado" });
     }
-    res.json({ message: "Proveedor eliminado correctamente", proveedor: result.rows[0] });
+
+    // Actualizar estado
+    const update = await pool.query(
+      `UPDATE proveedores 
+       SET estado = $1 
+       WHERE id = $2 
+       RETURNING id, nombre, estado`,
+      [estado, id]
+    );
+
+    const proveedorActualizado = update.rows[0];
+
+    res.json({
+      message: `Proveedor ${estado ? "activado" : "desactivado"} correctamente`,
+      proveedor: proveedorActualizado
+    });
+
   } catch (error) {
-    res.status(500).json({ error: "Error al eliminar proveedor" });
+    console.error("Error al cambiar el estado del proveedor:", error);
+    res.status(500).json({ error: "Error interno del servidor" });
   }
 };
 
@@ -61,4 +126,5 @@ module.exports = {
   createProveedor,
   updateProveedor,
   deleteProveedor,
+  toggleProveedorStatus
 };

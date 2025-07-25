@@ -3,7 +3,23 @@ const router = express.Router();
 const ordenesProduccionController = require("../controllers/ordenesProduccionController");
 const authenticate = require("../middlewares/authMiddleware");
 
-router.get("/", authenticate, ordenesProduccionController.getAllOrdenesProduccion);
-router.post("/", authenticate, ordenesProduccionController.createOrdenProduccion);
+
+// Obtener todas las órdenes
+router.get("/", authenticate,ordenesProduccionController.getAllOrdenesProduccion);
+
+// Obtener una orden específica
+router.get("/:id", authenticate,ordenesProduccionController.getOrdenProduccionPorId);
+
+// Crear una nueva orden
+router.post("/", authenticate,ordenesProduccionController.createOrdenProduccion);
+
+// Actualizar una orden
+router.put("/:id", authenticate,ordenesProduccionController.updateOrdenProduccion);
+
+// Eliminar una orden
+router.delete("/:id", authenticate,ordenesProduccionController.deleteOrdenProduccion);
+
+// Obtener materiales asociados a una orden
+router.get("/:id/materiales",authenticate, ordenesProduccionController.getMaterialesPorOrden);
 
 module.exports = router;

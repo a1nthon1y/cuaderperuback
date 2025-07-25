@@ -42,7 +42,7 @@ const updateMaterial = async (req, res) => {
   }
 };
 
-// Eliminar un material
+//Eliminar un material
 const deleteMaterial = async (req, res) => {
   try {
     const { id } = req.params;
@@ -56,9 +56,46 @@ const deleteMaterial = async (req, res) => {
   }
 };
 
+
+// Activar o desactivar material
+const toggleMaterialStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { estado } = req.body; // true o false
+
+    const result = await pool.query(
+      "UPDATE materiales SET estado = $1 WHERE id = $2 RETURNING id, nombre, tipo, descripcion, stock_actual, stock_minimo, stock_maximo, unidad_medida, estado, creado_en",
+      [estado, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Material no encontrado" });
+    }
+
+    res.json({ message: `Material ${estado ? "activado" : "desactivado"} correctamente`, material: result.rows[0] });
+  } catch (error) {
+    console.error("Error al actualizar estado del material:", error);
+    res.status(500).json({ error: "Error al actualizar estado del material" });
+  }
+};
+
+
+// Filtrar materiles activos
+const getAllMaterialesActivos = async (req, res) => {
+  try {
+    const result = await pool.query("SELECT * FROM materiales WHERE estado = true ORDER BY id ASC");
+    res.json(result.rows);
+  } catch (error) {
+    res.status(500).json({ error: "Error al obtener materiales" });
+  }
+};
+
+
 module.exports = {
   getAllMateriales,
   createMaterial,
   updateMaterial,
-  deleteMaterial,
+  toggleMaterialStatus,
+  getAllMaterialesActivos,
+  deleteMaterial
 };

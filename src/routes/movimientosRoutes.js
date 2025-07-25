@@ -9,4 +9,7 @@ router.get("/", authenticate, movimientosController.getAllMovimientos);
 // Crear un nuevo movimiento
 router.post("/", authenticate, movimientosController.createMovimiento);
 
+// Eliminar un movimiento
+router.delete("/:id", authenticate, movimientosController.deleteMovimiento);
+
 module.exports = router;
