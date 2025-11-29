@@ -12,4 +12,9 @@ router.post("/", authenticate, movimientosController.createMovimiento);
 // Eliminar un movimiento
 router.delete("/:id", authenticate, movimientosController.deleteMovimiento);
 
+
+// Editar un movimiento
+router.put("/:id", authenticate, movimientosController.updateMovimiento);
+
+
 module.exports = router;

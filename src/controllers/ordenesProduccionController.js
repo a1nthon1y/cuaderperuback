@@ -1,21 +1,33 @@
 const pool = require("../config/db");
 
-// Obtener todas las órdenes con datos del cliente
+/**
+ * UTIL: generar código secuencial con sequence de PostgreSQL
+ * Debes tener en la DB:
+ *   CREATE SEQUENCE orden_codigo_seq;
+ */
+async function generarCodigoOrden(client) {
+  const result = await client.query("SELECT nextval('orden_codigo_seq') AS numero");
+  const numero = result.rows[0].numero;
+  return `ORD-${numero.toString().padStart(6, "0")}`;
+}
+
+// ===============================
+// Obtener todas las órdenes
+// ===============================
 const getAllOrdenesProduccion = async (req, res) => {
   try {
     const ordenesResult = await pool.query(`
-      SELECT op.*, c.nombre AS cliente_nombre
+      SELECT op.*, c.nombre AS cliente_nombre, pr.nombre AS producto_nombre
       FROM ordenes_produccion op
       LEFT JOIN clientes c ON op.cliente_id = c.id
-      ORDER BY op.fecha_inicio DESC
+      LEFT JOIN productos_realizados pr ON op.producto_id = pr.id
+      ORDER BY op.id DESC
     `);
 
     const ordenes = ordenesResult.rows;
-
     const resultados = [];
 
     for (const orden of ordenes) {
-      // Obtener materiales de la orden
       const materialesResult = await pool.query(
         `SELECT material_id AS id, cantidad_necesaria
          FROM ordenes_materias_primas
@@ -23,21 +35,21 @@ const getAllOrdenesProduccion = async (req, res) => {
         [orden.id]
       );
 
-      // Armar estructura
       resultados.push({
         ordenData: {
           id: orden.id,
           codigo: orden.codigo,
-          tipo_cuaderno: orden.tipo_cuaderno,
+          producto_id: orden.producto_id,
+          producto_nombre: orden.producto_nombre || null,
           cantidad_producir: orden.cantidad_producir,
           estado: orden.estado,
           fecha_programada: orden.fecha_programada,
           fecha_inicio: orden.fecha_inicio,
           fecha_fin: orden.fecha_fin,
           cliente_id: orden.cliente_id,
-          cliente_nombre: orden.cliente_nombre || null
+          cliente_nombre: orden.cliente_nombre || null,
         },
-        materialesSeleccionados: materialesResult.rows
+        materialesSeleccionados: materialesResult.rows,
       });
     }
 
@@ -48,88 +60,124 @@ const getAllOrdenesProduccion = async (req, res) => {
   }
 };
 
-
-const getOrdenProduccionPorId = async (req, res) => {
+// ===============================
+// Obtener detalle completo de una orden
+// ===============================
+const getDetalleOrdenProduccion = async (req, res) => {
   const { id } = req.params;
 
   try {
-    // Obtener datos de la orden
+    // 1. Datos de la orden con cliente y producto
     const ordenResult = await pool.query(
-      `SELECT op.*, c.nombre AS cliente_nombre
+      `SELECT op.*, 
+              c.nombre AS cliente_nombre, 
+              pr.nombre AS producto_nombre
        FROM ordenes_produccion op
        LEFT JOIN clientes c ON op.cliente_id = c.id
+       LEFT JOIN productos_realizados pr ON op.producto_id = pr.id
        WHERE op.id = $1`,
       [id]
     );
 
-    if (ordenResult.rows.length === 0) {
-      return res.status(404).json({ error: "Orden de producción no encontrada" });
+    if (ordenResult.rowCount === 0) {
+      return res.status(404).json({ error: "Orden no encontrada" });
     }
-
     const orden = ordenResult.rows[0];
 
-    // Obtener materiales asociados a la orden
+    // 2. Materiales asociados
     const materialesResult = await pool.query(
-      `SELECT material_id AS id, cantidad_necesaria
-       FROM ordenes_materias_primas
-       WHERE orden_id = $1`,
+      `SELECT omp.*, m.nombre, m.descripcion, m.stock
+       FROM ordenes_materias_primas omp
+       INNER JOIN materiales m ON omp.material_id = m.id
+       WHERE omp.orden_id = $1`,
       [id]
     );
 
-    const resultado = {
+    // 3. Producciones realizadas asociadas
+    const produccionesResult = await pool.query(
+      `SELECT prr.*, u.nombre AS responsable_nombre
+       FROM producciones_realizadas prr
+       LEFT JOIN usuarios u ON prr.usuario_id = u.id
+       WHERE prr.orden_id = $1
+       ORDER BY prr.fecha DESC`,
+      [id]
+    );
+
+    // 4. Movimientos asociados al producto realizado
+    const movimientosResult = await pool.query(
+      `SELECT mp.*, u.nombre AS usuario_nombre
+       FROM movimientos_productos mp
+       LEFT JOIN usuarios u ON mp.usuario_id = u.id
+       WHERE mp.producto_id = $1
+       ORDER BY mp.fecha DESC`,
+      [orden.producto_id]
+    );
+
+    // Construcción del resultado
+    const detalle = {
       ordenData: {
         id: orden.id,
         codigo: orden.codigo,
-        tipo_cuaderno: orden.tipo_cuaderno,
+        producto_id: orden.producto_id,
+        producto_nombre: orden.producto_nombre || null,
         cantidad_producir: orden.cantidad_producir,
         estado: orden.estado,
         fecha_programada: orden.fecha_programada,
         fecha_inicio: orden.fecha_inicio,
         fecha_fin: orden.fecha_fin,
         cliente_id: orden.cliente_id,
-        cliente_nombre: orden.cliente_nombre || null
+        cliente_nombre: orden.cliente_nombre || null,
       },
-      materialesSeleccionados: materialesResult.rows
+      materialesSeleccionados: materialesResult.rows,
+      producciones: produccionesResult.rows,
+      movimientos: movimientosResult.rows,
     };
 
-    res.json(resultado);
+    res.json(detalle);
   } catch (error) {
-    console.error("Error al obtener la orden de producción:", error);
-    res.status(500).json({ error: "Error al obtener la orden de producción" });
+    console.error("Error al obtener detalle de la orden:", error);
+    res.status(500).json({ error: "Error al obtener detalle de la orden" });
   }
 };
-
-
-// Crear una nueva orden de producción con materiales asociados
+// ===============================
+// Crear orden de producción
+// ===============================
 const createOrdenProduccion = async (req, res) => {
-   const { ordenData, materialesSeleccionados } = req.body;
-
+  const { ordenData, materialesSeleccionados } = req.body;
   const client = await pool.connect();
 
   try {
     await client.query("BEGIN");
 
-    // Insertar orden de producción
+    const nuevoCodigo = await generarCodigoOrden(client);
+
+    // Forzar estado y fechas
     const insertOrden = await client.query(
       `INSERT INTO ordenes_produccion 
-       (codigo, tipo_cuaderno, cantidad_producir, estado, fecha_programada, fecha_inicio, fecha_fin, cliente_id) 
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+       (codigo, producto_id, cantidad_producir, estado, fecha_programada, fecha_inicio, fecha_fin, cliente_id) 
+       VALUES ($1, $2, $3, 'pendiente', $4, NULL, NULL, $5) 
+       RETURNING *`,
       [
-        ordenData.codigo,
-        ordenData.tipo_cuaderno,
+        nuevoCodigo,
+        ordenData.producto_id,
         ordenData.cantidad_producir,
-        ordenData.estado,
         ordenData.fecha_programada,
-        ordenData.fecha_inicio,
-        ordenData.fecha_fin,
         ordenData.cliente_id,
       ]
     );
 
     const ordenCreada = insertOrden.rows[0];
 
-    // Insertar materiales asociados (ordenes_materias_primas)
     for (const material of materialesSeleccionados) {
+      // Validar existencia del material
+      const existeMaterial = await client.query(
+        "SELECT id FROM materiales WHERE id = $1",
+        [material.id]
+      );
+      if (existeMaterial.rowCount === 0) {
+        throw new Error(`El material con ID ${material.id} no existe`);
+      }
+
       await client.query(
         `INSERT INTO ordenes_materias_primas (orden_id, material_id, cantidad_necesaria) 
          VALUES ($1, $2, $3)`,
@@ -152,7 +200,9 @@ const createOrdenProduccion = async (req, res) => {
   }
 };
 
-// Editar una orden existente y sus materiales
+// ===============================
+// Actualizar orden
+// ===============================
 const updateOrdenProduccion = async (req, res) => {
   const client = await pool.connect();
   try {
@@ -161,44 +211,30 @@ const updateOrdenProduccion = async (req, res) => {
 
     await client.query("BEGIN");
 
-    // Verificar si existe
     const exists = await client.query("SELECT id FROM ordenes_produccion WHERE id = $1", [id]);
     if (exists.rowCount === 0) {
       return res.status(404).json({ message: "Orden no encontrada." });
     }
 
-    const updateQuery = `
-      UPDATE ordenes_produccion
-      SET codigo = $1,
-          tipo_cuaderno = $2,
-          cantidad_producir = $3,
-          estado = $4,
-          fecha_programada = $5,
-          fecha_inicio = $6,
-          fecha_fin = $7,
-          cliente_id = $8
-      WHERE id = $9
-    `;
+    // Solo actualizar campos permitidos
+    await client.query(
+      `UPDATE ordenes_produccion
+       SET producto_id = $1,
+           cantidad_producir = $2,
+           fecha_programada = $3,
+           cliente_id = $4
+       WHERE id = $5`,
+      [ordenData.producto_id, ordenData.cantidad_producir, ordenData.fecha_programada, ordenData.cliente_id, id]
+    );
 
-    const values = [
-      ordenData.codigo,
-      ordenData.tipo_cuaderno,
-      ordenData.cantidad_producir,
-      ordenData.estado,
-      ordenData.fecha_programada,
-      ordenData.fecha_inicio,
-      ordenData.fecha_fin,
-      ordenData.cliente_id,
-      id
-    ];
-
-    await client.query(updateQuery, values);
-
-    // Eliminar materiales previos
     await client.query("DELETE FROM ordenes_materias_primas WHERE orden_id = $1", [id]);
 
-    // Insertar nuevos materiales
     for (const material of materialesSeleccionados) {
+      const existeMaterial = await client.query("SELECT id FROM materiales WHERE id = $1", [material.id]);
+      if (existeMaterial.rowCount === 0) {
+        throw new Error(`El material con ID ${material.id} no existe`);
+      }
+
       await client.query(
         "INSERT INTO ordenes_materias_primas (orden_id, material_id, cantidad_necesaria) VALUES ($1, $2, $3)",
         [id, material.id, material.cantidad_necesaria]
@@ -207,7 +243,6 @@ const updateOrdenProduccion = async (req, res) => {
 
     await client.query("COMMIT");
     res.json({ message: "Orden actualizada correctamente." });
-
   } catch (error) {
     await client.query("ROLLBACK");
     console.error("Error al actualizar orden:", error);
@@ -217,7 +252,9 @@ const updateOrdenProduccion = async (req, res) => {
   }
 };
 
-// Eliminar una orden y sus materiales asociados
+// ===============================
+// Eliminar orden
+// ===============================
 const deleteOrdenProduccion = async (req, res) => {
   const { id } = req.params;
   const client = await pool.connect();
@@ -225,22 +262,32 @@ const deleteOrdenProduccion = async (req, res) => {
   try {
     await client.query("BEGIN");
 
+    // Validar si tiene producciones asociadas
+    const producciones = await client.query(
+      "SELECT id FROM producciones_realizadas WHERE orden_id = $1",
+      [id]
+    );
+    if (producciones.rowCount > 0) {
+      throw new Error("No se puede eliminar: la orden tiene producciones asociadas.");
+    }
+
     await client.query("DELETE FROM ordenes_materias_primas WHERE orden_id = $1", [id]);
     await client.query("DELETE FROM ordenes_produccion WHERE id = $1", [id]);
 
     await client.query("COMMIT");
     res.json({ message: "Orden eliminada correctamente." });
-
   } catch (error) {
     await client.query("ROLLBACK");
     console.error("Error al eliminar orden:", error);
-    res.status(500).json({ message: "Error al eliminar la orden de producción." });
+    res.status(400).json({ message: error.message || "Error al eliminar la orden de producción." });
   } finally {
     client.release();
   }
 };
 
-// Obtener materiales asociados a una orden específica
+// ===============================
+// Obtener materiales por orden
+// ===============================
 const getMaterialesPorOrden = async (req, res) => {
   const { id } = req.params;
   try {
@@ -260,9 +307,9 @@ const getMaterialesPorOrden = async (req, res) => {
 
 module.exports = {
   getAllOrdenesProduccion,
+  getDetalleOrdenProduccion,
   createOrdenProduccion,
   updateOrdenProduccion,
   deleteOrdenProduccion,
-  getMaterialesPorOrden,
-  getOrdenProduccionPorId 
+  getMaterialesPorOrden
 };

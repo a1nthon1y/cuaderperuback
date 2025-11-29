@@ -8,7 +8,7 @@ const authenticate = require("../middlewares/authMiddleware");
 router.get("/", authenticate,ordenesProduccionController.getAllOrdenesProduccion);
 
 // Obtener una orden específica
-router.get("/:id", authenticate,ordenesProduccionController.getOrdenProduccionPorId);
+router.get("/:id", authenticate,ordenesProduccionController.getDetalleOrdenProduccion);
 
 // Crear una nueva orden
 router.post("/", authenticate,ordenesProduccionController.createOrdenProduccion);

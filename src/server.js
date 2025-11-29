@@ -21,8 +21,9 @@ app.use('/api/proveedores', require('./routes/proveedoresRoutes'));
 app.use('/api/usuarios', require('./routes/usuariosRoutes'));
 app.use('/api/reportes', require('./routes/reportesRoutes'));
 app.use('/api/clientes', require('./routes/clientesRoutes'));
-
-
+app.use('/api/dashboard', require('./routes/dashboardRoutes'));
+app.use("/api/productos",  require("./routes/productosRoutes"));
+app.use("/api/movimientos-productos", require("./routes/movimientosProductosRoutes"));
 // Server listen
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
